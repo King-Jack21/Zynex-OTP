@@ -3,6 +3,7 @@ import { Space_Grotesk, Archivo_Black } from "next/font/google";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
+import BottomNav from "@/components/BottomNav";
 import Providers from "@/components/Providers";
 
 const spaceGrotesk = Space_Grotesk({
@@ -40,8 +41,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="min-h-screen flex flex-col">
         <Providers>
           <Navbar />
-          <main className="flex-1">{children}</main>
+          <main className="flex-1 w-full h-full bg-[linear-gradient(to_right,#E5E5E5_1px,transparent_1px),linear-gradient(to_bottom,#E5E5E5_1px,transparent_1px)] bg-[size:40px_40px]">
+            {children}
+          </main>
           <Footer />
+          <BottomNav />
         </Providers>
       </body>
     </html>
