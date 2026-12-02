@@ -12,8 +12,8 @@ export default async function OrderPage() {
   const rawUser = await redis.hgetall(keys.user(email));
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10">
-      <h1 className="text-3xl mb-6">Order Nomor Kosong</h1>
+    <div className="mx-auto max-w-6xl px-4 py-6 md:py-10 pb-24 md:pb-10">
+      <h1 className="text-2xl md:text-3xl font-display uppercase mb-6">Order Nomor Kosong</h1>
       <OrderForm balance={safeNumber(rawUser?.balance)} />
     </div>
   );
