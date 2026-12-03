@@ -116,17 +116,30 @@ export async function getMe(): Promise<unknown> {
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
- * Business notifications
+ * Business notifications (Rich Text)
  * ─────────────────────────────────────────────────────────────────────────── */
 
-export async function notifyNewUser(email: string, name: string, geo: { ip: string; city: string; country: string; lat: string; lon: string; mapsUrl: string }): Promise<void> {
+export async function notifyNewUser(
+  email: string,
+  name: string,
+  geo: { ip: string; city: string; country: string; lat: string; lon: string; mapsUrl: string }
+): Promise<void> {
+  const mapsText = (geo.lat && geo.lon)
+    ? `\n🗺️ <a href="https://www.google.com/maps/search/?api=1&query=${geo.lat},${geo.lon}">Buka di Google Maps</a>`
+    : "";
+
   const text =
-    `👤 <b>USER BARU MENDAFTAR</b>\n` +
-    `Email: <code>${escapeHtml(email)}</code>\n` +
-    `Nama: ${escapeHtml(name || "-")}\n` +
-    `Perkiraan Lokasi: ${escapeHtml(geo.city)}, ${escapeHtml(geo.country)}\n` +
-    `IP: <code>${escapeHtml(geo.ip)}</code>` +
-    (geo.mapsUrl ? `\nMaps: ${geo.mapsUrl}` : "");
+    `👤 <b><u>USER LOGIN TERDETEKSI</u></b>\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    `<blockquote>` +
+    `📧 <b>Email:</b> <code>${escapeHtml(email)}</code>\n` +
+    `📝 <b>Nama:</b> ${escapeHtml(name || "-")}\n` +
+    `📍 <b>Perkiraan Kota:</b> ${escapeHtml(geo.city)}, ${escapeHtml(geo.country)}\n` +
+    `🌐 <b>IP Address:</b> <code>${escapeHtml(geo.ip)}</code>` +
+    mapsText +
+    `</blockquote>\n\n` +
+    `<i>Gunakan data ini untuk memantau aktivitas pengguna.</i>`;
+
   await sendMessage(text);
 }
 
@@ -135,14 +148,19 @@ export async function notifyNewTopupProof(
   proofUrl: string,
 ): Promise<{ message_id?: number } | null> {
   const caption =
-    `🧾 <b>TOPUP BARU — MENUNGGU VERIFIKASI</b>\n` +
-    `ID: <code>${escapeHtml(topup.id)}</code>\n` +
-    `User: ${escapeHtml(topup.user_name || topup.user_email)}\n` +
-    `Email: <code>${escapeHtml(topup.user_email)}</code>\n` +
-    `Nominal: <b>${formatIDR(safeNumber(topup.amount_claimed))}</b>\n` +
-    `Lokasi: ${escapeHtml(topup.city ?? "Unknown")}, ${escapeHtml(topup.country ?? "Unknown")}\n` +
-    `IP: <code>${escapeHtml(topup.ip ?? "Unknown")}</code>` +
-    (topup.maps_url ? `\nMaps: ${topup.maps_url}` : "");
+    `🧾 <b><u>TOPUP BARU — MENUNGGU VERIFIKASI</u></b>\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    `<blockquote>` +
+    `🆔 <b>ID Topup:</b> <code>${escapeHtml(topup.id)}</code>\n` +
+    `👤 <b>User:</b> ${escapeHtml(topup.user_name || topup.user_email)}\n` +
+    `📧 <b>Email:</b> <code>${escapeHtml(topup.user_email)}</code>\n` +
+    `💰 <b>Nominal:</b> <b>${formatIDR(safeNumber(topup.amount_claimed))}</b>\n` +
+    `📍 <b>Lokasi:</b> ${escapeHtml(topup.city ?? "Unknown")}, ${escapeHtml(topup.country ?? "Unknown")}\n` +
+    `🌐 <b>IP:</b> <code>${escapeHtml(topup.ip ?? "Unknown")}</code>` +
+    (topup.maps_url ? `\n🗺️ <a href="${topup.maps_url}">Lihat Peta</a>` : "") +
+    `</blockquote>\n\n` +
+    `<b><u>Silakan Verifikasi:</u></b>`;
+    
   const markup = buildKeyboard([
     [
       { text: "✅ Verifikasi", callback_data: `approve:${topup.id}` },
@@ -214,7 +232,9 @@ export async function processTopupDecision(
     return { ok: false, status: "rejected", message: `Topup ${topupId} tidak ditemukan.` };
   }
   if (topup.status !== "pending") {
-    const text = `⚠️ <b>SUDAH DIPROSES</b>\nID: <code>${escapeHtml(topupId)}</code>\nStatus saat ini: <b>${escapeHtml(topup.status)}</b>`;
+    const text = 
+      `⚠️ <b><u>SUDAH DIPROSES</u></b>\n` +
+      `<blockquote>ID: <code>${escapeHtml(topupId)}</code>\nStatus: <b>${escapeHtml(topup.status)}</b></blockquote>`;
     await relayResult(text, ctx);
     return { ok: false, status: "already", message: text };
   }
@@ -231,12 +251,17 @@ export async function processTopupDecision(
     await redis.hincrbyfloat(keys.user(topup.user_email), "balance", amount);
     await recordTransaction(topup.user_email, "topup", amount, topupId, "Topup disetujui owner");
     const balanceAfter = safeNumber(await redis.hget(keys.user(topup.user_email), "balance"));
+    
     const text =
-      `✅ <b>TOPUP APPROVED</b>\n` +
-      `ID: <code>${escapeHtml(topupId)}</code>\n` +
-      `User: <code>${escapeHtml(topup.user_email)}</code>\n` +
-      `Nominal: ${formatIDR(amount)}\n` +
-      `Saldo sekarang: <b>${formatIDR(balanceAfter)}</b>`;
+      `✅ <b><u>TOPUP APPROVED</u></b>\n` +
+      `━━━━━━━━━━━━━━━━━━\n` +
+      `<blockquote>` +
+      `🆔 <b>ID:</b> <code>${escapeHtml(topupId)}</code>\n` +
+      `📧 <b>User:</b> <code>${escapeHtml(topup.user_email)}</code>\n` +
+      `💰 <b>Nominal:</b> ${formatIDR(amount)}\n` +
+      `💳 <b>Saldo Akhir:</b> <b>${formatIDR(balanceAfter)}</b>` +
+      `</blockquote>`;
+      
     await relayResult(text, ctx);
     return { ok: true, status: "approved", message: text };
   }
@@ -247,11 +272,16 @@ export async function processTopupDecision(
     verified_by: process.env.TELEGRAM_OWNER_CHAT_ID ?? "admin-web",
   });
   await redis.srem(keys.topupsPending, topupId);
+  
   const text =
-    `❌ <b>TOPUP REJECTED</b>\n` +
-    `ID: <code>${escapeHtml(topupId)}</code>\n` +
-    `User: <code>${escapeHtml(topup.user_email)}</code>\n` +
-    `Nominal: ${formatIDR(amount)}`;
+    `❌ <b><u>TOPUP REJECTED</u></b>\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    `<blockquote>` +
+    `🆔 <b>ID:</b> <code>${escapeHtml(topupId)}</code>\n` +
+    `📧 <b>User:</b> <code>${escapeHtml(topup.user_email)}</code>\n` +
+    `💰 <b>Nominal:</b> ${formatIDR(amount)}` +
+    `</blockquote>`;
+    
   await relayResult(text, ctx);
   return { ok: true, status: "rejected", message: text };
-      }
+}
