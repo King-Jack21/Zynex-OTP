@@ -8,12 +8,14 @@ export default function Navbar() {
   const { data: session, status } = useSession();
 
   return (
-    <header className="sticky top-0 z-40 bg-white border-b-4 border-black">
+    <header className="sticky top-0 z-40 bg-white border-b-4 border-black w-full">
       <nav className="mx-auto max-w-6xl px-4 py-3 flex items-center justify-between gap-4">
+        {/* Logo */}
         <Link href="/" className="flex items-center gap-2 shrink-0" aria-label="ZYNEXOTP beranda">
-          <Image src="/logo/logo-full.svg" alt="ZYNEXOTP" width={156} height={38} priority />
+          <Image src="/logo/logo-full.svg" alt="ZYNEXOTP" width={156} height={38} priority className="w-auto h-8 md:h-10" />
         </Link>
 
+        {/* Menu Desktop (Sembunyi di Mobile) */}
         <div className="hidden md:flex items-center gap-5 font-bold uppercase text-sm">
           <Link href="/" className="hover:text-biru_tua transition-colors">Beranda</Link>
           <Link href="/#cara-order" className="hover:text-biru_tua transition-colors">Cara Order</Link>
@@ -22,7 +24,8 @@ export default function Navbar() {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* Tombol Kanan (Sembunyi di Mobile) */}
+        <div className="hidden md:flex items-center gap-2">
           {status === "authenticated" && session ? (
             <>
               {session.user?.role === "owner" && (
