@@ -7,25 +7,27 @@ const OWNER_ID = process.env.TELEGRAM_OWNER_CHAT_ID;
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+    
+    // Kalo bukan callback query (misal command /start), abaikan
+    if (!body.callback_query) return NextResponse.json({ ok: true });
+
     const cb = body.callback_query;
-
-    if (!cb) return NextResponse.json({ ok: true });
-
-    // 1. KASIH RESPSON INSTAN KE TELEGRAM (WAJIB, biar ga loading terus)
+    
+    // 1. JAWAB INSTAN KE TELEGRAM (Wajib, biar loading ilang)
     await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/answerCallbackQuery`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ callback_query_id: cb.id, text: "Memproses..." }),
     });
 
-    // Cek apakah yang klik beneran owner
+    // 2. Cek Owner
     if (String(cb.from.id) !== OWNER_ID) return NextResponse.json({ ok: true });
 
     const [action, topupId] = String(cb.data).split(":");
     const chatId = cb.message.chat.id;
     const messageId = cb.message.message_id;
 
-    // 2. AMBIL DATA TOPUP DARI REDIS (Pake raw command biar ga ada typo tipe)
+    // 3. Ambil data Topup dari Redis
     const topupData = await redis.hgetall(`topups:${topupId}`) as any;
     
     if (!topupData || topupData.status !== "pending") {
@@ -45,14 +47,14 @@ export async function POST(req: Request) {
     const amount = Number(topupData.amount_claimed);
 
     if (action === "approve") {
-      // 3. UPDATE SALDO USER DI REDIS (Langsung tanpa perantara)
+      // A. Tambah Saldo User
       await redis.hincrbyfloat(`users:${email}`, "balance", amount);
       
-      // 4. UPDATE STATUS TOPUP
+      // B. Update Status Topup & Hapus dari list pending
       await redis.hset(`topups:${topupId}`, { status: "approved", verified_at: new Date().toISOString() });
       await redis.srem("topups:pending", topupId);
 
-      // 5. CATAT RIWAYAT TRANSAKSI
+      // C. Catat Transaksi
       const txId = `TXN-${Date.now()}`;
       await redis.hset(`transactions:${txId}`, {
         id: txId,
@@ -64,7 +66,7 @@ export async function POST(req: Request) {
       });
       await redis.sadd(`transactions:user:${email}`, txId);
 
-      // 6. UBAH PESAN DI TELEGRAM JADI HIJAU
+      // D. Ubah Pesan Foto di Telegram
       await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageCaption`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -75,13 +77,20 @@ export async function POST(req: Request) {
           parse_mode: "HTML",
         }),
       });
+
+      // E. Hapus Tombol
+      await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageReplyMarkup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } }),
+      });
     } 
     else if (action === "reject") {
-      // 3. UPDATE STATUS TOPUP
+      // A. Update Status Topup
       await redis.hset(`topups:${topupId}`, { status: "rejected", verified_at: new Date().toISOString() });
       await redis.srem("topups:pending", topupId);
 
-      // 4. UBAH PESAN DI TELEGRAM JADI MERAH
+      // B. Ubah Pesan Foto di Telegram
       await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageCaption`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -92,13 +101,19 @@ export async function POST(req: Request) {
           parse_mode: "HTML",
         }),
       });
+
+      // C. Hapus Tombol
+      await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageReplyMarkup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } }),
+      });
     }
 
     return NextResponse.json({ ok: true });
 
   } catch (error: any) {
     console.error("WEBHOOK FATAL ERROR:", error);
-    // Kalo error, tetep balikin 200 biar Telegram ga nge-loop
     return NextResponse.json({ ok: true, error: error.message });
   }
-  }
+}
