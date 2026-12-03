@@ -2,11 +2,6 @@ import { redis, keys } from "./redis";
 import { newId, nowIso, safeNumber, formatIDR } from "./utils";
 import type { TopupRecord, TransactionType } from "@/types";
 
-/**
- * Thin Telegram Bot API client built on fetch (no heavy SDK, Vercel-friendly).
- * All messages are sent to the owner chat id with HTML parse mode.
- */
-
 const API_BASE = "https://api.telegram.org/bot";
 
 function botToken(): string {
@@ -80,6 +75,7 @@ export async function answerCallbackQuery(callbackQueryId: string, text = ""): P
   await call("answerCallbackQuery", { callback_query_id: callbackQueryId, text, show_alert: false });
 }
 
+// FUNGSI BARU: Ngedit teks di pesan biasa
 export async function editMessageText(chatId: string | number, messageId: number, text: string, replyMarkup?: unknown): Promise<void> {
   await call("editMessageText", {
     chat_id: chatId,
@@ -87,6 +83,26 @@ export async function editMessageText(chatId: string | number, messageId: number
     text,
     parse_mode: "HTML",
     reply_markup: replyMarkup,
+  });
+}
+
+// FUNGSI BARU: Ngedit caption di pesan FOTO
+export async function editMessageCaption(chatId: string | number, messageId: number, caption: string, replyMarkup?: unknown): Promise<void> {
+  await call("editMessageCaption", {
+    chat_id: chatId,
+    message_id: messageId,
+    caption,
+    parse_mode: "HTML",
+    reply_markup: replyMarkup,
+  });
+}
+
+// FUNGSI BARU: Ngehapus tombol inline
+export async function editMessageReplyMarkup(chatId: string | number, messageId: number): Promise<void> {
+  await call("editMessageReplyMarkup", {
+    chat_id: chatId,
+    message_id: messageId,
+    reply_markup: { inline_keyboard: [] }, // Array kosong = hapus tombol
   });
 }
 
@@ -111,7 +127,7 @@ export async function notifyNewUser(email: string, name: string, geo: { ip: stri
     `👤 <b>USER BARU MENDAFTAR</b>\n` +
     `Email: <code>${escapeHtml(email)}</code>\n` +
     `Nama: ${escapeHtml(name || "-")}\n` +
-    `Lokasi: ${escapeHtml(geo.city)}, ${escapeHtml(geo.country)}\n` +
+    `Perkiraan Lokasi: ${escapeHtml(geo.city)}, ${escapeHtml(geo.country)}\n` +
     `IP: <code>${escapeHtml(geo.ip)}</code>` +
     (geo.mapsUrl ? `\nMaps: ${geo.mapsUrl}` : "");
   await sendMessage(text);
@@ -157,7 +173,10 @@ interface NotifyContext {
 async function relayResult(text: string, ctx?: NotifyContext): Promise<void> {
   try {
     if (ctx?.messageId && ctx.chatId != null) {
-      await editMessageText(ctx.chatId, ctx.messageId, text);
+      // Pake editMessageCaption karena ini pesan foto, BUKAN editMessageText
+      await editMessageCaption(ctx.chatId, ctx.messageId, text);
+      // Hapus tombolnya biar nggak bisa diklik 2x
+      await editMessageReplyMarkup(ctx.chatId, ctx.messageId);
     } else {
       await sendMessage(text);
     }
