@@ -69,6 +69,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         return true;
       }
     },
+    async redirect({ url, baseUrl }) {
+      // Kalau url kosong atau ngarah ke base url (baru abis login)
+      // Lempar ke onboarding dulu
+      if (url === baseUrl || url === `${baseUrl}/` || url === `${baseUrl}/login`) {
+        return `${baseUrl}/onboarding`;
+      }
+      // Kalo url-nya beneran mau ke halaman lain, biarin
+      return url.startsWith(baseUrl) ? url : baseUrl;
+    },
   },
 });
-            
