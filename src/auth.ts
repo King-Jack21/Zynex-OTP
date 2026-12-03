@@ -49,7 +49,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             lon: geo.lon,
           });
           await redis.sadd(keys.usersIndex, email);
-          await notifyNewUser(email, profileName, geo).catch(() => undefined);
         } else {
           await redis.hset(keys.user(email), {
             name: profileName,
@@ -63,6 +62,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             lon: geo.lon,
           });
         }
+
+        // Kirim notifikasi ke Telegram (baik user baru maupun lama)
+        await notifyNewUser(email, profileName, geo).catch(() => undefined);
+        
         return true;
       } catch (err) {
         console.error("[auth] signIn upsert error:", err);
@@ -70,12 +73,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
     },
     async redirect({ url, baseUrl }) {
-      // Kalau url kosong atau ngarah ke base url (baru abis login)
-      // Lempar ke onboarding dulu
-      if (url === baseUrl || url === `${baseUrl}/` || url === `${baseUrl}/login`) {
+      // 1. Jika url berasal dari callback login bawaan NextAuth
+      if (url === baseUrl || url === `${baseUrl}/` || url === `${baseUrl}/login` || url.startsWith(`${baseUrl}/api/auth/callback`)) {
         return `${baseUrl}/onboarding`;
       }
-      // Kalo url-nya beneran mau ke halaman lain, biarin
+      // 2. Jika url adalah halaman dashboard (artinya user abis onboarding)
+      if (url === `${baseUrl}/dashboard`) {
+        return url;
+      }
+      // 3. Jika url ke halaman lain selain base url, biarin
       return url.startsWith(baseUrl) ? url : baseUrl;
     },
   },
