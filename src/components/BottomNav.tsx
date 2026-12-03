@@ -14,6 +14,11 @@ const navItems = [
 export default function BottomNav() {
   const pathname = usePathname();
 
+  // KALAU DI HALAMAN LANDING, JANGAN TAMPILIN NAVBAR BAWAH
+  if (pathname === "/") {
+    return null;
+  }
+
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-50 bg-white border-t-4 border-black pb-safe md:hidden">
       <div className="flex justify-around items-end h-16 px-1">
@@ -49,4 +54,4 @@ export default function BottomNav() {
       </div>
     </nav>
   );
-}
+              }
