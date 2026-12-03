@@ -58,8 +58,11 @@ export default function OrderForm({ balance }: { balance: number }) {
     try {
       const res = await fetch(`/api/ruangotp/price?service=${encodeURIComponent(value)}&country=${encodeURIComponent(country)}`);
       const json = await res.json();
-      if (json.success) setServers(json.data.servers);
-      else setError(json.error ?? "Gagal memuat harga.");
+      if (json.success) {
+        setServers(json.data.servers || []);
+      } else {
+        setError(json.error ?? "Gagal memuat harga.");
+      }
     } finally {
       setLoadingPrices(false);
     }
@@ -136,75 +139,32 @@ export default function OrderForm({ balance }: { balance: number }) {
         </div>
       )}
 
-      {/* List Server (Desktop = Tabel, Mobile = Card) */}
+      {/* List Server (Grid 2-3 Kolom) */}
       {servers.length > 0 && (
         <div className="bg-white border-4 border-black p-4 md:p-6 shadow-[6px_6px_0_0_#000]">
           <h3 className="text-lg md:text-xl font-black uppercase mb-4">Pilih Server Provider</h3>
 
-          {/* Tabel Desktop */}
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full border-collapse">
-              <thead>
-                <tr className="bg-black text-white uppercase text-left">
-                  <th className="p-3 border-2 border-black">Server</th>
-                  <th className="p-3 border-2 border-black">Harga</th>
-                  <th className="p-3 border-2 border-black">Stok</th>
-                  <th className="p-3 border-2 border-black">Level OTP</th>
-                  <th className="p-3 border-2 border-black">Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {servers.map((s) => {
-                  const affordable = s.price_sell <= balance;
-                  return (
-                    <tr key={s.provider_id} className="hover:bg-[#7DD3FC]/30">
-                      <td className="p-3 border-2 border-black font-bold">{s.label}</td>
-                      <td className="p-3 border-2 border-black font-bold">{formatIDR(s.price_sell)}</td>
-                      <td className="p-3 border-2 border-black">{s.stock}</td>
-                      <td className="p-3 border-2 border-black">{s.level || "-"}</td>
-                      <td className="p-3 border-2 border-black">
-                        {affordable ? (
-                          <button
-                            type="button"
-                            onClick={() => buy(s)}
-                            disabled={buyingId === s.provider_id}
-                            className="bg-[#86EFAC] border-2 border-black px-3 py-1.5 text-xs font-black uppercase shadow-[2px_2px_0_0_#000] hover:translate-y-0.5 hover:shadow-none transition-all disabled:opacity-50"
-                          >
-                            {buyingId === s.provider_id ? "Proses..." : "Beli"}
-                          </button>
-                        ) : (
-                          <Link
-                            href="/topup"
-                            className="inline-block bg-[#FCA5A5] border-2 border-black px-3 py-1.5 text-xs font-black uppercase shadow-[2px_2px_0_0_#000] hover:translate-y-0.5 hover:shadow-none transition-all"
-                          >
-                            Saldo Kurang
-                          </Link>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Card Mobile */}
-          <div className="grid grid-cols-1 gap-4 md:hidden">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-4">
             {servers.map((s) => {
               const affordable = s.price_sell <= balance;
               return (
-                <div key={s.provider_id} className="border-4 border-black p-4 shadow-[4px_4px_0_0_#000] bg-krem_foto">
-                  <div className="flex justify-between items-start mb-3">
-                    <h4 className="font-black text-lg">{s.label}</h4>
-                    <span className="bg-black text-white text-xs font-bold px-2 py-1">{s.stock} stok</span>
-                  </div>
-                  <div className="space-y-1 mb-4 text-sm font-medium">
-                    <div className="flex justify-between">
-                      <span>Harga</span>
-                      <span className="font-black text-base">{formatIDR(s.price_sell)}</span>
+                <div key={s.provider_id} className="border-4 border-black p-3 md:p-4 shadow-[3px_3px_0_0_#000] bg-krem_foto flex flex-col justify-between">
+                  <div className="mb-3">
+                    <div className="flex justify-between items-start mb-1 gap-1">
+                      <h4 className="font-black text-sm md:text-base uppercase leading-tight line-clamp-2">{s.label}</h4>
                     </div>
-                    <div className="flex justify-between">
-                      <span>Level OTP</span>
+                    <span className="inline-block bg-black text-white text-[10px] font-bold px-1.5 py-0.5 mt-1">
+                      Stok: {s.stock}
+                    </span>
+                  </div>
+                  
+                  <div className="space-y-1 mb-3 text-xs md:text-sm font-medium">
+                    <div className="flex flex-col">
+                      <span className="text-[10px] text-gray-600 font-bold uppercase">Harga</span>
+                      <span className="font-black text-sm md:text-base">{formatIDR(s.price_sell)}</span>
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-[10px] text-gray-600 font-bold uppercase">OTP</span>
                       <span className="font-bold">{s.level || "-"}</span>
                     </div>
                   </div>
@@ -214,16 +174,13 @@ export default function OrderForm({ balance }: { balance: number }) {
                       type="button"
                       onClick={() => buy(s)}
                       disabled={buyingId === s.provider_id}
-                      className="w-full bg-[#86EFAC] border-2 border-black py-2 text-sm font-black uppercase shadow-[3px_3px_0_0_#000] active:translate-y-0.5 active:shadow-none transition-all disabled:opacity-50"
+                      className="w-full bg-[#86EFAC] border-2 border-black py-1.5 text-[10px] md:text-xs font-black uppercase shadow-[2px_2px_0_0_#000] active:translate-y-0.5 active:shadow-none transition-all disabled:opacity-50"
                     >
-                      {buyingId === s.provider_id ? "Memproses..." : "Beli Sekarang"}
+                      {buyingId === s.provider_id ? "..." : "Beli"}
                     </button>
                   ) : (
-                    <Link
-                      href="/topup"
-                      className="block text-center w-full bg-[#FCA5A5] border-2 border-black py-2 text-sm font-black uppercase shadow-[3px_3px_0_0_#000] active:translate-y-0.5 active:shadow-none transition-all"
-                    >
-                      Saldo Kurang
+                    <Link href="/topup" className="block text-center w-full bg-[#FCA5A5] border-2 border-black py-1.5 text-[10px] md:text-xs font-black uppercase shadow-[2px_2px_0_0_#000] active:translate-y-0.5 active:shadow-none transition-all">
+                      Kurang
                     </Link>
                   )}
                 </div>
