@@ -1,66 +1,104 @@
-import { redis, keys } from "@/lib/redis";
-import { answerCallbackQuery, processTopupDecision, sendMessage } from "@/lib/telegram";
+import { NextResponse } from "next/server";
+import { redis } from "@/lib/redis";
 
-interface TelegramCallback {
-  id: string;
-  data?: string;
-  from?: { id?: number | string };
-  message?: { chat?: { id?: number | string }; message_id?: number };
-}
-
-interface TelegramMessage {
-  text?: string;
-  chat?: { id?: number | string };
-}
+const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+const OWNER_ID = process.env.TELEGRAM_OWNER_CHAT_ID;
 
 export async function POST(req: Request) {
-  if (!process.env.TELEGRAM_BOT_TOKEN) {
-    return Response.json({ ok: true, skipped: true });
-  }
+  try {
+    const body = await req.json();
+    const cb = body.callback_query;
 
-  const secret = req.headers.get("x-telegram-bot-api-secret-token");
-  if (secret !== process.env.TELEGRAM_WEBHOOK_SECRET) {
-    return new Response("Forbidden", { status: 403 });
-  }
+    if (!cb) return NextResponse.json({ ok: true });
 
-  const update = await req.json().catch(() => null);
-  if (!update) return Response.json({ ok: true });
+    // 1. KASIH RESPSON INSTAN KE TELEGRAM (WAJIB, biar ga loading terus)
+    await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/answerCallbackQuery`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ callback_query_id: cb.id, text: "Memproses..." }),
+    });
 
-  const callback = update.callback_query as TelegramCallback | undefined;
-  if (callback) {
-    // 1. JAWAB DULU BIAR SPINNER BERHENTI (Sangat penting!)
-    await answerCallbackQuery(callback.id);
+    // Cek apakah yang klik beneran owner
+    if (String(cb.from.id) !== OWNER_ID) return NextResponse.json({ ok: true });
 
-    const ownerId = process.env.TELEGRAM_OWNER_CHAT_ID;
-    if (ownerId && String(callback.from?.id ?? "") !== ownerId) {
-      return Response.json({ ok: true });
+    const [action, topupId] = String(cb.data).split(":");
+    const chatId = cb.message.chat.id;
+    const messageId = cb.message.message_id;
+
+    // 2. AMBIL DATA TOPUP DARI REDIS (Pake raw command biar ga ada typo tipe)
+    const topupData = await redis.hgetall(`topups:${topupId}`) as any;
+    
+    if (!topupData || topupData.status !== "pending") {
+      await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageCaption`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: messageId,
+          caption: `⚠️ Topup ${topupId} sudah diproses sebelumnya.`,
+        }),
+      });
+      return NextResponse.json({ ok: true });
     }
 
-    const [action, id] = String(callback.data ?? "").split(":");
-    if ((action === "approve" || action === "reject") && id) {
-      // 2. Proses ubah DB & Edit Pesan
-      await processTopupDecision(id, action, {
-        chatId: callback.message?.chat?.id,
-        messageId: callback.message?.message_id,
-      }).catch((err) => console.error("[telegram] decision error:", err));
-    }
-    return Response.json({ ok: true });
-  }
+    const email = topupData.user_email;
+    const amount = Number(topupData.amount_claimed);
 
-  const message = update.message as TelegramMessage | undefined;
-  if (message) {
-    const ownerId = process.env.TELEGRAM_OWNER_CHAT_ID;
-    if (ownerId && String(message.chat?.id ?? "") !== ownerId) {
-      return Response.json({ ok: true });
-    }
-    if (message.text === "/start") {
-      const pending = await redis.scard(keys.topupsPending);
-      const active = await redis.scard(keys.ordersActive);
-      await sendMessage(
-        `🤖 <b>ZYNEXOTP BOT</b>\nTopup pending: <b>${pending}</b>\nOrder aktif: <b>${active}</b>\n\nGunakan tombol Verifikasi / Tolak pada pesan bukti topup.`,
-      );
-    }
-  }
+    if (action === "approve") {
+      // 3. UPDATE SALDO USER DI REDIS (Langsung tanpa perantara)
+      await redis.hincrbyfloat(`users:${email}`, "balance", amount);
+      
+      // 4. UPDATE STATUS TOPUP
+      await redis.hset(`topups:${topupId}`, { status: "approved", verified_at: new Date().toISOString() });
+      await redis.srem("topups:pending", topupId);
 
-  return Response.json({ ok: true });
-        }
+      // 5. CATAT RIWAYAT TRANSAKSI
+      const txId = `TXN-${Date.now()}`;
+      await redis.hset(`transactions:${txId}`, {
+        id: txId,
+        user_email: email,
+        type: "topup",
+        amount: String(amount),
+        reference: topupId,
+        created_at: new Date().toISOString(),
+      });
+      await redis.sadd(`transactions:user:${email}`, txId);
+
+      // 6. UBAH PESAN DI TELEGRAM JADI HIJAU
+      await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageCaption`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: messageId,
+          caption: `✅ <b>TOPUP APPROVED</b>\nID: ${topupId}\nUser: ${email}\nNominal: Rp ${amount.toLocaleString("id-ID")}`,
+          parse_mode: "HTML",
+        }),
+      });
+    } 
+    else if (action === "reject") {
+      // 3. UPDATE STATUS TOPUP
+      await redis.hset(`topups:${topupId}`, { status: "rejected", verified_at: new Date().toISOString() });
+      await redis.srem("topups:pending", topupId);
+
+      // 4. UBAH PESAN DI TELEGRAM JADI MERAH
+      await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageCaption`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: messageId,
+          caption: `❌ <b>TOPUP REJECTED</b>\nID: ${topupId}\nUser: ${email}`,
+          parse_mode: "HTML",
+        }),
+      });
+    }
+
+    return NextResponse.json({ ok: true });
+
+  } catch (error: any) {
+    console.error("WEBHOOK FATAL ERROR:", error);
+    // Kalo error, tetep balikin 200 biar Telegram ga nge-loop
+    return NextResponse.json({ ok: true, error: error.message });
+  }
+  }
