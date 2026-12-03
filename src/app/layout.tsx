@@ -41,7 +41,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="min-h-screen flex flex-col">
         <Providers>
           <Navbar />
-          <main className="flex-1 w-full h-full bg-[linear-gradient(to_right,#E5E5E5_1px,transparent_1px),linear-gradient(to_bottom,#E5E5E5_1px,transparent_1px)] bg-[size:40px_40px]">
+          {/* pb-24 md:pb-0 biar space buat bottom nav di mobile */}
+          <main className="flex-1 w-full bg-[linear-gradient(to_right,#E5E5E5_1px,transparent_1px),linear-gradient(to_bottom,#E5E5E5_1px,transparent_1px)] bg-[size:40px_40px] pb-24 md:pb-0">
             {children}
           </main>
           <Footer />
