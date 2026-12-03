@@ -1,13 +1,6 @@
 import { redis } from "./redis";
 import type { CountryItem, PriceServer, ServiceItem } from "@/types";
 
-/**
- * Typed RuangOTP provider client. Base: https://api.ruangotp.net/api
- * Every request carries the x-user-id header from RUANGOTP_USER_ID.
- * Reference data (countries, services) is cached in Redis; prices are cached
- * only 60 seconds because they are used as expected_price at buy time.
- */
-
 const BASE = "https://api.ruangotp.net/api";
 
 export class RuangError extends Error {
@@ -21,16 +14,26 @@ export class RuangError extends Error {
 
 interface RawResponse {
   success?: boolean;
+  status?: boolean;
   message?: string;
   data?: unknown;
+  server?: unknown;
   [key: string]: unknown;
 }
 
 function extractList(payload: unknown): Record<string, unknown>[] {
   if (Array.isArray(payload)) return payload as Record<string, unknown>[];
-  const data = (payload as RawResponse | null)?.data;
+  if (!payload || typeof payload !== "object") return [];
+  
+  const obj = payload as Record<string, unknown>;
+  
+  // Khusus untuk endpoint cekharga-v2/info, list-nya ada di property "server"
+  if (Array.isArray(obj.server)) return obj.server as Record<string, unknown>[];
+  
+  const data = obj.data;
   if (Array.isArray(data)) return data as Record<string, unknown>[];
   if (data && typeof data === "object") return Object.values(data) as Record<string, unknown>[];
+  
   return [];
 }
 
@@ -61,9 +64,7 @@ async function request<T>(path: string, ttlSeconds?: number): Promise<T> {
     if (cached) {
       try {
         return JSON.parse(cached) as T;
-      } catch {
-        /* fall through and refetch */
-      }
+      } catch {}
     }
   }
 
@@ -98,8 +99,6 @@ async function request<T>(path: string, ttlSeconds?: number): Promise<T> {
   throw new RuangError(`RuangOTP gagal setelah retry: ${path}`, 502);
 }
 
-/* ─── Reference data ──────────────────────────────────────────────────── */
-
 export async function listCountries(): Promise<CountryItem[]> {
   const json = await request<RawResponse>("/country-v2/list", 3600);
   return extractList(json).map((c) => ({
@@ -118,8 +117,6 @@ export async function listServices(countryId: string): Promise<ServiceItem[]> {
   }));
 }
 
-/* ─── Price ────────────────────────────────────────────────────────────── */
-
 export interface PriceResult {
   servers: PriceServer[];
   raw: unknown;
@@ -130,18 +127,19 @@ export async function listPrices(service: string, country: string): Promise<Pric
     `/cekharga-v2/info?service=${encodeURIComponent(service)}&country=${encodeURIComponent(country)}`,
     60,
   );
+  
+  // Mapping dari response asli RuangOTP:
+  // { "status": true, "server": [{ "id": 91, "label": "Server 1", "harga": 2249, "stok": 5753, "tingkat_otp": 15.62 }] }
   const servers: PriceServer[] = extractList(json).map((s) => ({
-    provider_id: pickString(s, ["provider_id", "provider", "id", "server_id"]) || "default",
+    provider_id: pickString(s, ["id", "provider_id", "provider", "server_id"]) || "default",
     label: pickString(s, ["label", "name", "title", "provider_name"]) || "Server",
-    price_buy: pickNumber(s, ["price", "cost", "price_buy", "buy"]),
+    price_buy: pickNumber(s, ["harga", "price", "cost", "price_buy", "buy"]),
     price_sell: 0,
-    stock: pickNumber(s, ["stock", "count", "available", "qty", "quantity"]),
-    level: pickString(s, ["level", "otp_level", "type"]),
+    stock: pickNumber(s, ["stok", "stock", "count", "available", "qty", "quantity"]),
+    level: pickString(s, ["tingkat_otp", "level", "otp_level", "type"]),
   }));
   return { servers, raw: json };
 }
-
-/* ─── Order lifecycle ──────────────────────────────────────────────────── */
 
 export interface BuyParams {
   service: string;
@@ -167,8 +165,8 @@ export async function buyOtp(params: BuyParams): Promise<BuyResult> {
   });
   const json = await request<RawResponse>(`/order-v2/buy?${qs.toString()}`);
   const data = ((json.data ?? json) ?? {}) as Record<string, unknown>;
-  const providerOrderId = pickString(data, ["order_id", "orderId", "id", "provider_order_id"]);
-  const phone = pickString(data, ["phone", "number", "msisdn", "phone_number"]);
+  const providerOrderId = pickString(data, ["orderId", "order_id", "id", "provider_order_id"]);
+  const phone = pickString(data, ["phoneNumber", "phone", "number", "msisdn", "phone_number"]);
   const ok = Boolean(providerOrderId) && json.success !== false && !data.error;
   return {
     ok,
@@ -192,8 +190,8 @@ export async function checkStatus(providerOrderId: string): Promise<StatusResult
   const data = ((json.data ?? json) ?? {}) as Record<string, unknown>;
   return {
     providerOrderId,
-    phone: pickString(data, ["phone", "number", "msisdn"]),
-    otpCode: pickString(data, ["code", "otp", "otp_code", "sms", "code_sms"]),
+    phone: pickString(data, ["phoneNumber", "phone", "number", "msisdn"]),
+    otpCode: pickString(data, ["otp_code", "code", "otp", "sms", "code_sms"]),
     status: pickString(data, ["status", "state"]),
     raw: json,
   };
