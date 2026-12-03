@@ -13,10 +13,6 @@ interface TelegramMessage {
   chat?: { id?: number | string };
 }
 
-/**
- * Telegram Bot webhook. Verifies the secret token header set at setWebhook,
- * then handles approve/reject inline callbacks and the /start command.
- */
 export async function POST(req: Request) {
   if (!process.env.TELEGRAM_BOT_TOKEN) {
     return Response.json({ ok: true, skipped: true });
@@ -32,20 +28,22 @@ export async function POST(req: Request) {
 
   const callback = update.callback_query as TelegramCallback | undefined;
   if (callback) {
+    // 1. JAWAB DULU BIAR SPINNER BERHENTI (Sangat penting!)
+    await answerCallbackQuery(callback.id);
+
     const ownerId = process.env.TELEGRAM_OWNER_CHAT_ID;
     if (ownerId && String(callback.from?.id ?? "") !== ownerId) {
-      await answerCallbackQuery(callback.id, "Akses ditolak.");
       return Response.json({ ok: true });
     }
 
     const [action, id] = String(callback.data ?? "").split(":");
     if ((action === "approve" || action === "reject") && id) {
+      // 2. Proses ubah DB & Edit Pesan
       await processTopupDecision(id, action, {
         chatId: callback.message?.chat?.id,
         messageId: callback.message?.message_id,
       }).catch((err) => console.error("[telegram] decision error:", err));
     }
-    await answerCallbackQuery(callback.id);
     return Response.json({ ok: true });
   }
 
@@ -65,4 +63,4 @@ export async function POST(req: Request) {
   }
 
   return Response.json({ ok: true });
-}
+        }
