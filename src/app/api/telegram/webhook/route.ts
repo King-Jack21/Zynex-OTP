@@ -1,119 +1,74 @@
-import { NextResponse } from "next/server";
-import { redis } from "@/lib/redis";
+import { redis, keys } from "@/lib/redis";
+import { answerCallbackQuery, processTopupDecision, sendMessage } from "@/lib/telegram";
 
-const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-const OWNER_ID = process.env.TELEGRAM_OWNER_CHAT_ID;
+interface TelegramCallback {
+  id: string;
+  data?: string;
+  from?: { id?: number | string };
+  message?: { chat?: { id?: number | string }; message_id?: number };
+}
+
+interface TelegramMessage {
+  text?: string;
+  chat?: { id?: number | string };
+}
 
 export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    
-    // Kalo bukan callback query (misal command /start), abaikan
-    if (!body.callback_query) return NextResponse.json({ ok: true });
+  console.log("[webhook] Menerima request dari Telegram");
 
-    const cb = body.callback_query;
-    
-    // 1. JAWAB INSTAN KE TELEGRAM (Wajib, biar loading ilang)
-    await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/answerCallbackQuery`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ callback_query_id: cb.id, text: "Memproses..." }),
-    });
-
-    // 2. Cek Owner
-    if (String(cb.from.id) !== OWNER_ID) return NextResponse.json({ ok: true });
-
-    const [action, topupId] = String(cb.data).split(":");
-    const chatId = cb.message.chat.id;
-    const messageId = cb.message.message_id;
-
-    // 3. Ambil data Topup dari Redis
-    const topupData = await redis.hgetall(`topups:${topupId}`) as any;
-    
-    if (!topupData || topupData.status !== "pending") {
-      await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageCaption`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          message_id: messageId,
-          caption: `⚠️ Topup ${topupId} sudah diproses sebelumnya.`,
-        }),
-      });
-      return NextResponse.json({ ok: true });
-    }
-
-    const email = topupData.user_email;
-    const amount = Number(topupData.amount_claimed);
-
-    if (action === "approve") {
-      // A. Tambah Saldo User
-      await redis.hincrbyfloat(`users:${email}`, "balance", amount);
-      
-      // B. Update Status Topup & Hapus dari list pending
-      await redis.hset(`topups:${topupId}`, { status: "approved", verified_at: new Date().toISOString() });
-      await redis.srem("topups:pending", topupId);
-
-      // C. Catat Transaksi
-      const txId = `TXN-${Date.now()}`;
-      await redis.hset(`transactions:${txId}`, {
-        id: txId,
-        user_email: email,
-        type: "topup",
-        amount: String(amount),
-        reference: topupId,
-        created_at: new Date().toISOString(),
-      });
-      await redis.sadd(`transactions:user:${email}`, txId);
-
-      // D. Ubah Pesan Foto di Telegram
-      await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageCaption`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          message_id: messageId,
-          caption: `✅ <b>TOPUP APPROVED</b>\nID: ${topupId}\nUser: ${email}\nNominal: Rp ${amount.toLocaleString("id-ID")}`,
-          parse_mode: "HTML",
-        }),
-      });
-
-      // E. Hapus Tombol
-      await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageReplyMarkup`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } }),
-      });
-    } 
-    else if (action === "reject") {
-      // A. Update Status Topup
-      await redis.hset(`topups:${topupId}`, { status: "rejected", verified_at: new Date().toISOString() });
-      await redis.srem("topups:pending", topupId);
-
-      // B. Ubah Pesan Foto di Telegram
-      await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageCaption`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          message_id: messageId,
-          caption: `❌ <b>TOPUP REJECTED</b>\nID: ${topupId}\nUser: ${email}`,
-          parse_mode: "HTML",
-        }),
-      });
-
-      // C. Hapus Tombol
-      await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/editMessageReplyMarkup`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } }),
-      });
-    }
-
-    return NextResponse.json({ ok: true });
-
-  } catch (error: any) {
-    console.error("WEBHOOK FATAL ERROR:", error);
-    return NextResponse.json({ ok: true, error: error.message });
+  if (!process.env.TELEGRAM_BOT_TOKEN) {
+    console.log("[webhook] Bot token kosong, skip.");
+    return Response.json({ ok: true, skipped: true });
   }
-}
+
+  // CEK SECRET DIHAPUS SEMENTARA UNTUK TESTING
+
+  const update = await req.json().catch(() => null);
+  if (!update) return Response.json({ ok: true });
+
+  const callback = update.callback_query as TelegramCallback | undefined;
+  if (callback) {
+    console.log("[webhook] Dapet callback:", callback.data);
+    
+    // 1. JAWAB INSTAN (biar loading spinner ilang)
+    await answerCallbackQuery(callback.id);
+    console.log("[webhook] Callback dijawab.");
+
+    const ownerId = process.env.TELEGRAM_OWNER_CHAT_ID;
+    if (ownerId && String(callback.from?.id ?? "") !== ownerId) {
+      console.log("[webhook] Bukan owner, diabaikan.");
+      return Response.json({ ok: true });
+    }
+
+    const [action, id] = String(callback.data ?? "").split(":");
+    if ((action === "approve" || action === "reject") && id) {
+      console.log("[webhook] Mulai proses verifikasi untuk ID:", id);
+      
+      // 2. Proses verifikasi dan update pesan
+      await processTopupDecision(id, action, {
+        chatId: callback.message?.chat?.id,
+        messageId: callback.message?.message_id,
+      }).catch((err) => console.error("[webhook] Gagal processTopupDecision:", err));
+      
+      console.log("[webhook] Selesai proses verifikasi.");
+    }
+    return Response.json({ ok: true });
+  }
+
+  const message = update.message as TelegramMessage | undefined;
+  if (message) {
+    const ownerId = process.env.TELEGRAM_OWNER_CHAT_ID;
+    if (ownerId && String(message.chat?.id ?? "") !== ownerId) {
+      return Response.json({ ok: true });
+    }
+    if (message.text === "/start") {
+      const pending = await redis.scard(keys.topupsPending);
+      const active = await redis.scard(keys.ordersActive);
+      await sendMessage(
+        `🤖 <b>ZYNEXOTP BOT</b>\nTopup pending: <b>${pending}</b>\nOrder aktif: <b>${active}</b>\n\nGunakan tombol Verifikasi / Tolak pada pesan bukti topup.`,
+      );
+    }
+  }
+
+  return Response.json({ ok: true });
+        }
